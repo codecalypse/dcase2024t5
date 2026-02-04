@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data and artifacts
+/dcase2024t5_dataset/
+/other_datasets/
+/img_mindmap/
+
+# OS/editor
+.DS_Store
+.idea/
