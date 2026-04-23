@@ -330,3 +330,175 @@ def plot_interval(
     fig.savefig(out_path, dpi=dpi, bbox_inches='tight')
     plt.show()
 
+
+def _list_audio_files(root_dir, exts=(".wav", ".flac", ".mp3")):
+    audio_files = []
+    for dirpath, _, filenames in os.walk(root_dir):
+        for name in filenames:
+            if name.lower().endswith(exts):
+                audio_files.append(os.path.join(dirpath, name))
+    return sorted(audio_files)
+
+
+def _merge_intervals(intervals):
+    if not intervals:
+        return []
+    intervals = sorted(intervals, key=lambda x: x[0])
+    merged = [intervals[0]]
+    for start, end in intervals[1:]:
+        last_start, last_end = merged[-1]
+        if start <= last_end:
+            merged[-1] = (last_start, max(last_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _intervals_total_duration(intervals):
+    return sum(max(0.0, end - start) for start, end in intervals)
+
+
+def _collect_pos_unk_intervals(label_path):
+    pos_intervals = []
+    unk_intervals = []
+    with open(label_path, newline='') as f:
+        reader = csv.reader(f)
+        header = next(reader, None)
+        if not header:
+            return pos_intervals, unk_intervals
+        for row in reader:
+            if len(row) < 4:
+                continue
+            start = float(row[1])
+            end = float(row[2])
+            labels = row[3:]
+            if any(label.strip() == 'POS' for label in labels):
+                pos_intervals.append((start, end))
+            if any(label.strip() == 'UNK' for label in labels):
+                unk_intervals.append((start, end))
+    return pos_intervals, unk_intervals
+
+
+def _get_audio_metadata(audio_path):
+    try:
+        with sf.SoundFile(audio_path, 'r') as f:
+            duration = f.frames / f.samplerate if f.samplerate else 0.0
+            return duration, f.samplerate, f.channels
+    except Exception:
+        duration = librosa.get_duration(filename=audio_path)
+        data, sr = librosa.load(audio_path, sr=None, mono=False, offset=0.0, duration=min(1.0, duration))
+        channels = 1 if data.ndim == 1 else data.shape[0]
+        return duration, sr, channels
+
+
+def crawl_dataset_metadata(audio_root, label_root=None, split_name=None, exts=(".wav", ".flac", ".mp3")):
+    """
+    Crawl audio files and collect metadata. If labels are present, also compute
+    POS/UNK durations and the 5th POS end time (T_5pos).
+    Returns a list of dicts.
+    """
+    try:
+        from tqdm import tqdm
+    except Exception:  # fallback when tqdm is not installed
+        tqdm = lambda x, **kwargs: x
+
+    records = []
+    audio_files = _list_audio_files(audio_root, exts=exts)
+    for audio_path in tqdm(audio_files, desc=f"Collecting {split_name or 'audio'}", unit='file'):
+        rel_path = os.path.relpath(audio_path, audio_root)
+        dataset_code = os.path.normpath(rel_path).split(os.sep)[0] if os.sep in rel_path else ''
+        label_path = None
+        if label_root:
+            candidate = os.path.join(label_root, os.path.splitext(rel_path)[0] + '.csv')
+            if os.path.exists(candidate):
+                label_path = candidate
+
+        duration_s, sample_rate, channels = _get_audio_metadata(audio_path)
+        file_size_bytes = os.path.getsize(audio_path)
+
+        pos_intervals = []
+        unk_intervals = []
+        t5pos_s = None
+        pos_duration_s = None
+        unk_duration_s = None
+        nsr = None
+        pos_duration_t5_s = None
+
+        if label_path:
+            pos_intervals, unk_intervals = _collect_pos_unk_intervals(label_path)
+            pos_sorted = sorted(pos_intervals, key=lambda x: x[0])
+            if len(pos_sorted) >= 5:
+                t5pos_s = min(pos_sorted[4][1], duration_s)
+            pos_merged = _merge_intervals(pos_intervals)
+            unk_merged = _merge_intervals(unk_intervals)
+            pos_duration_s = _intervals_total_duration(pos_merged)
+            unk_duration_s = _intervals_total_duration(unk_merged)
+            if t5pos_s is not None:
+                pos_t5 = [
+                    (max(0.0, start), min(t5pos_s, end))
+                    for start, end in pos_merged
+                    if end > 0.0 and start < t5pos_s
+                ]
+                pos_duration_t5_s = _intervals_total_duration(pos_t5)
+            if duration_s > 0:
+                nsr = pos_duration_s / duration_s
+
+        context_length_s = t5pos_s
+        query_length_s = (duration_s - t5pos_s) if t5pos_s is not None else None
+
+        records.append({
+            'split': split_name or '',
+            'dataset_code': dataset_code,
+            'rel_path': rel_path,
+            'audio_path': audio_path,
+            'label_path': label_path or '',
+            'duration_s': duration_s,
+            'sample_rate': sample_rate,
+            'channels': channels,
+            'file_size_bytes': file_size_bytes,
+            'pos_duration_s': pos_duration_s,
+            'pos_duration_t5_s': pos_duration_t5_s,
+            'unk_duration_s': unk_duration_s,
+            't5pos_s': context_length_s,
+            'query_length_s': query_length_s,
+            'pos_over_total': nsr,
+            'pos_interval_count': len(pos_intervals),
+            'unk_interval_count': len(unk_intervals),
+        })
+
+    return records
+
+
+def write_metadata_csv(records, out_path):
+    if not records:
+        return
+    fieldnames = list(records[0].keys())
+    with open(out_path, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in records:
+            writer.writerow(row)
+
+
+def load_metadata_csv(in_path):
+    numeric_fields = {
+        'duration_s', 'sample_rate', 'channels', 'file_size_bytes',
+        'pos_duration_s', 'pos_duration_t5_s', 'unk_duration_s', 't5pos_s', 'query_length_s',
+        'pos_over_total', 'pos_interval_count', 'unk_interval_count',
+    }
+    records = []
+    with open(in_path, newline='') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            parsed = {}
+            for key, value in row.items():
+                if key in numeric_fields:
+                    if value == '' or value is None:
+                        parsed[key] = None
+                    else:
+                        parsed[key] = float(value)
+                else:
+                    parsed[key] = value
+            records.append(parsed)
+    return records
+
