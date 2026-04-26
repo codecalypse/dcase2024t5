@@ -358,7 +358,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dropout", type=float, default=0.1)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
-    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument("--epochs", type=int, default=400)
     parser.add_argument("--log-every", type=int, default=10)
     parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--val-every-epochs", type=int, default=1, help="Run validation every N epochs; 0 disables validation")
@@ -383,7 +383,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-grad-norm", type=float, default=1.0, help="Gradient clipping norm; <=0 disables clipping")
     parser.add_argument("--checkpoint-dir", default="./checkpoints", help="Directory where checkpoints are saved")
     parser.add_argument("--checkpoint-every-epochs", type=int, default=10, help="Save a checkpoint every N epochs; 0 disables periodic checkpointing")
-    parser.add_argument("--resume-from", default="./checkpoints/checkpoint_epoch_0100.pt", help="Path to a checkpoint file to resume training from")
+    parser.add_argument("--resume-from", default="./checkpoints/checkpoint_epoch_0270.pt", help="Path to a checkpoint file to resume training from")
     return parser.parse_args()
 
 

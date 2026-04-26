@@ -14,6 +14,13 @@ __pycache__/
 /dcase2024t5_dataset/
 /other_datasets/
 /img_mindmap/
+/Spectrogram_set/
+/spectrogram_st/
+/runs/
+/checkpoints/
+/checkpoins/
+/checkpoints_test_train_metrics/
+/github_token
 
 # OS/editor
 .DS_Store
